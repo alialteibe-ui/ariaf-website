@@ -13,6 +13,10 @@ import {
 import { SELECT_CHALET_EVENT } from "@/components/BookingForm";
 import { CHALETS, type Chalet } from "@/lib/chalets";
 
+/** The four classic types. Standalone types (Rocky Dome 120) are featured in
+ *  their own section above, so they are kept out of this 3 + 1 grid. */
+const GRID_CHALETS = CHALETS.filter((c) => !c.standalone);
+
 /** Pre-select this chalet in the booking form, then scroll there. */
 function openBookingWithChalet(id: string) {
   window.dispatchEvent(new CustomEvent(SELECT_CHALET_EVENT, { detail: id }));
@@ -48,14 +52,14 @@ export default function ChaletTypes() {
 
         {/* Row 1: mini, small, medium */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5 mb-5">
-          {CHALETS.slice(0, 3).map((chalet, i) => (
+          {GRID_CHALETS.slice(0, 3).map((chalet, i) => (
             <ChaletCard key={chalet.id} chalet={chalet} index={i} />
           ))}
         </div>
 
         {/* Row 2: VIP — centered at 1/3 width on lg */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-5 sm:max-w-md lg:max-w-sm sm:mx-auto">
-          {CHALETS.slice(3).map((chalet, i) => (
+          {GRID_CHALETS.slice(3).map((chalet, i) => (
             <ChaletCard key={chalet.id} chalet={chalet} index={i + 3} />
           ))}
         </div>

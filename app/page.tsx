@@ -13,6 +13,8 @@ import Footer          from "@/components/Footer";
 import FloatingWhatsApp from "@/components/FloatingWhatsApp";
 import NationalDayOffer from "@/components/NationalDayOffer";
 import NationalDayBanner from "@/components/NationalDayBanner";
+import RockyDomeSection from "@/components/RockyDomeSection";
+import RockyDomeSpotlight from "@/components/RockyDomeSpotlight";
 import { PHONE_E164 } from "@/lib/site";
 
 const jsonLd = {
@@ -90,6 +92,7 @@ export default function Home() {
         <VideoSection />
         <Gallery />
         <FarmSection />
+        <RockyDomeSection />
         <ChaletTypes />
         <BookingSteps />
         <BookingForm />
@@ -98,6 +101,7 @@ export default function Home() {
       <Footer />
       <FloatingWhatsApp />
       <NationalDayBanner />
+      <RockyDomeSpotlight />
     </>
   );
 }

@@ -3,7 +3,13 @@
 import { useState, useRef, useEffect, useCallback } from "react";
 import { motion } from "framer-motion";
 import { WHATSAPP_URL } from "@/lib/site";
-import { CHALETS, getChaletById, estimateMiniPrice } from "@/lib/chalets";
+import {
+  CHALETS,
+  getChaletById,
+  estimateMiniPrice,
+  arabicTime,
+  slotLabel,
+} from "@/lib/chalets";
 import { NATIONAL_DAY_OFFER, useNationalDayOfferActive } from "@/lib/offer";
 import { WhatsAppIcon, CalendarIcon } from "@/components/icons";
 
@@ -21,6 +27,24 @@ function formatDate(raw: string): string {
   } catch {
     return raw;
   }
+}
+
+/**
+ * Add whole days to a "YYYY-MM-DD" calendar date.
+ *
+ * Deliberately pure calendar arithmetic via Date.UTC — the date input yields a
+ * timezone-free calendar date, so doing the maths in UTC and reading UTC parts
+ * back cannot be shifted by the host machine's offset. Riyadh has no DST, so
+ * the result is the correct Asia/Riyadh date.
+ */
+function addDays(isoDate: string, days: number): string {
+  if (!isoDate) return "";
+  const [y, m, d] = isoDate.split("-").map(Number);
+  if ([y, m, d].some((n) => Number.isNaN(n))) return isoDate;
+  const t = new Date(Date.UTC(y, m - 1, d + days));
+  const mm = String(t.getUTCMonth() + 1).padStart(2, "0");
+  const dd = String(t.getUTCDate()).padStart(2, "0");
+  return `${t.getUTCFullYear()}-${mm}-${dd}`;
 }
 
 /**
@@ -71,6 +95,8 @@ interface FormState {
   /** عدد الساعات المتوقع للميني — استعلام توفر بالساعة (mini only). */
   expectedHours: string;
   period:       string;
+  /** Chosen approved window, keyed by its check-in time (packaged types only). */
+  slot:         string;
   guests:       string;
   notes:        string;
 }
@@ -85,6 +111,7 @@ const INITIAL: FormState = {
   checkOut:      "",
   expectedHours: "",
   period:        "",
+  slot:          "",
   guests:        "",
   notes:         "",
 };
@@ -122,17 +149,41 @@ export default function BookingForm() {
 
   const chalet       = getChaletById(form.chaletId) ?? null;
   const isMini       = chalet?.isMini ?? false;
-  const { hours: computedHours, overnight } = computeDuration(form.checkIn, form.checkOut);
+
+  // Packaged types (Rocky Dome 120) book by approved window instead of free
+  // times: the customer picks a package, then one of that package's windows.
+  const isPackaged     = Boolean(chalet?.periods.some((p) => p.slots?.length));
+  const selectedPeriod = chalet?.periods.find((p) => p.label === form.period) ?? null;
+  const periodSlots    = selectedPeriod?.slots ?? [];
+  const selectedSlot   = periodSlots.find((sl) => sl.checkIn === form.slot) ?? null;
+
+  // Times come from the chosen window for packaged types, from the inputs otherwise.
+  const effCheckIn  = isPackaged ? selectedSlot?.checkIn  ?? "" : form.checkIn;
+  const effCheckOut = isPackaged ? selectedSlot?.checkOut ?? "" : form.checkOut;
+  /** Departure calendar date — the day after arrival when the window wraps. */
+  const checkOutDate = isPackaged && selectedSlot
+    ? addDays(form.date, selectedSlot.nextDay ? 1 : 0)
+    : "";
+
+  const { hours: computedHours, overnight } = computeDuration(effCheckIn, effCheckOut);
   // Mini is an availability inquiry billed by the hour — the customer picks the
   // expected number of hours directly rather than a check-out time.
   const miniHours    = form.expectedHours ? parseInt(form.expectedHours, 10) : null;
   const hours        = isMini ? miniHours : computedHours;
   const guestOptions = chalet?.guests ?? [];
+  /**
+   * Rocky Dome 120 has no approved guest brackets yet, so the field is hidden
+   * rather than guessed at; it reappears automatically once `guests` is filled.
+   * With no type chosen the field still shows (disabled), exactly as before.
+   */
+  const needsGuests  = !chalet || guestOptions.length > 0;
 
   // The summary appears once the core choices are made. Mini has no chalet
   // number or check-out (number is assigned on arrival, duration is by hours).
   const showSummary = isMini
     ? Boolean(form.chaletId && form.date && form.checkIn && form.expectedHours)
+    : isPackaged
+    ? Boolean(form.chaletId && form.chaletNumber && form.date && form.period && form.slot)
     : Boolean(form.chaletId && form.chaletNumber && form.date && form.checkIn && form.checkOut);
 
   const estimatedPrice: number | null = (() => {
@@ -183,8 +234,12 @@ export default function BookingForm() {
       return {
         ...prev,
         chaletId:      value,
-        chaletNumber:  validNumbers.includes(prev.chaletNumber) ? prev.chaletNumber : "",
+        // A type with a single unit (Rocky Dome 120) selects it outright.
+        chaletNumber:  validNumbers.length === 1
+          ? validNumbers[0]
+          : validNumbers.includes(prev.chaletNumber) ? prev.chaletNumber : "",
         period:        "",
+        slot:          "",
         expectedHours: "",
         guests:        validGuests.includes(prev.guests) ? prev.guests : "",
       };
@@ -200,6 +255,11 @@ export default function BookingForm() {
       return;
     }
     if (name === "guests") setGuestsError(false);
+    if (name === "period") {
+      // Windows belong to a package — drop the old one.
+      setForm((prev) => ({ ...prev, period: value, slot: "" }));
+      return;
+    }
     setForm((prev) => ({ ...prev, [name]: value }));
   };
 
@@ -256,8 +316,14 @@ export default function BookingForm() {
       chalet            ? `نوع الشاليه: ${chalet.name}`          : null,
       form.chaletNumber ? `رقم الشاليه: ${form.chaletNumber}`    : null,
       form.date         ? `التاريخ: ${dateAr}`                   : null,
-      form.checkIn      ? `وقت الدخول: ${form.checkIn}`          : null,
-      form.checkOut     ? `وقت الخروج: ${form.checkOut}`         : null,
+      // Packaged types resolve to an approved window, so the message carries the
+      // real arrival/departure including the next-day departure date.
+      isPackaged && selectedSlot
+        ? `الدخول: ${dateAr} — ${arabicTime(selectedSlot.checkIn)}`
+        : form.checkIn  ? `وقت الدخول: ${form.checkIn}`          : null,
+      isPackaged && selectedSlot
+        ? `الخروج: ${formatDate(checkOutDate)} — ${arabicTime(selectedSlot.checkOut)}`
+        : form.checkOut ? `وقت الخروج: ${form.checkOut}`         : null,
       hoursStr          ? `عدد الساعات: ${hoursStr}`             : null,
       form.period       ? `مدة الحجز: ${form.period}`            : null,
       form.guests       ? `عدد الأشخاص: ${form.guests}`          : null,
@@ -279,7 +345,7 @@ export default function BookingForm() {
       setChaletError(true);
       return;
     }
-    if (!form.guests) {
+    if (needsGuests && !form.guests) {
       setGuestsError(true);
       return;
     }
@@ -297,8 +363,12 @@ export default function BookingForm() {
       chaletType:      chalet?.name ?? form.chaletId,
       chaletNumber:    form.chaletNumber,
       arrivalDate:     form.date,
-      checkIn:         form.checkIn,
-      checkOut:        form.checkOut,
+      // Same field names and shape as before — for packaged types these now
+      // carry the approved window's times instead of being empty, plus the
+      // departure date as one extra additive field.
+      checkIn:         effCheckIn,
+      checkOut:        effCheckOut,
+      departureDate:   checkOutDate || form.date,
       hours:           hours ?? null,
       bookingDuration: form.period,
       guests:          form.guests,
@@ -497,6 +567,9 @@ export default function BookingForm() {
                 </div>
               ) : (
                 <>
+                  {/* Packaged types book by approved window, so no free time entry. */}
+                  {!isPackaged && (
+                  <>
                   <div className="grid grid-cols-2 gap-4">
                     <div>
                       <label className={labelClass}>وقت الدخول</label>
@@ -538,6 +611,8 @@ export default function BookingForm() {
                       <p className="text-xs text-amber-700 mt-1.5">الخروج في اليوم التالي</p>
                     )}
                   </div>
+                  </>
+                  )}
 
                   {/* ٧. مدة الحجز */}
                   <div>
@@ -559,6 +634,60 @@ export default function BookingForm() {
                       ))}
                     </select>
                   </div>
+
+                  {/* ٨. الفترة الزمنية — only the chosen package's approved windows */}
+                  {isPackaged && (
+                    <>
+                      <div>
+                        <label className={labelClass}>الفترة الزمنية</label>
+                        <select
+                          name="slot"
+                          value={form.slot}
+                          onChange={handleChange}
+                          disabled={!form.period}
+                          className={`${inputClass} disabled:opacity-50 disabled:cursor-not-allowed`}
+                        >
+                          <option value="">
+                            {form.period ? "اختر الفترة" : "اختر الباقة أولاً"}
+                          </option>
+                          {periodSlots.map((sl) => (
+                            <option key={sl.checkIn} value={sl.checkIn}>
+                              {slotLabel(sl)}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      {/* Resolved arrival / departure for the chosen window */}
+                      <div>
+                        <label className={labelClass}>الدخول والخروج</label>
+                        <div className={`${inputClass} bg-sand-50 h-auto py-3`}>
+                          {selectedSlot ? (
+                            <div className="space-y-1.5 text-sm">
+                              <p className="text-charcoal">
+                                <span className="text-brown-400">الدخول: </span>
+                                {formatDate(form.date)} — {arabicTime(selectedSlot.checkIn)}
+                              </p>
+                              <p className="text-charcoal">
+                                <span className="text-brown-400">الخروج: </span>
+                                {formatDate(checkOutDate)} — {arabicTime(selectedSlot.checkOut)}
+                              </p>
+                              {hours && (
+                                <p className="text-brown-400 text-xs">
+                                  المدة: {hours} ساعة
+                                  {selectedSlot.nextDay ? " — الخروج في اليوم التالي" : ""}
+                                </p>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="text-brown-400/50 text-sm">
+                              يُحدد تلقائيًا بعد اختيار الباقة والفترة
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </>
+                  )}
                 </>
               )}
 
@@ -576,7 +705,8 @@ export default function BookingForm() {
                 </div>
               )}
 
-              {/* ٨. عدد الأشخاص */}
+              {/* ٨. عدد الأشخاص — hidden for types with no approved brackets */}
+              {needsGuests && (
               <div>
                 <label className={labelClass}>عدد الأشخاص</label>
                 <select
@@ -597,6 +727,7 @@ export default function BookingForm() {
                   <p className="text-xs text-red-500 mt-1.5">يرجى اختيار عدد الأشخاص قبل الإرسال</p>
                 )}
               </div>
+              )}
 
               {/* ٩. الاسم */}
               <div>
@@ -654,6 +785,37 @@ export default function BookingForm() {
                         <SummaryRow
                           label="عدد الساعات المتوقع"
                           value={hours ? `${hours} ساعة` : "—"}
+                        />
+                      </>
+                    ) : isPackaged ? (
+                      <>
+                        <SummaryRow label="رقم الشاليه" value={form.chaletNumber} />
+                        <SummaryRow label="الباقة" value={form.period || "—"} />
+                        <SummaryRow
+                          label="الدخول"
+                          value={
+                            selectedSlot
+                              ? `${formatDate(form.date)} — ${arabicTime(selectedSlot.checkIn)}`
+                              : "—"
+                          }
+                        />
+                        <SummaryRow
+                          label="الخروج"
+                          value={
+                            selectedSlot
+                              ? `${formatDate(checkOutDate)} — ${arabicTime(selectedSlot.checkOut)}`
+                              : "—"
+                          }
+                        />
+                        <SummaryRow
+                          label="عدد الساعات"
+                          value={
+                            hours
+                              ? `${hours} ساعة${
+                                  selectedSlot?.nextDay ? " (الخروج في اليوم التالي)" : ""
+                                }`
+                              : "—"
+                          }
                         />
                       </>
                     ) : (
