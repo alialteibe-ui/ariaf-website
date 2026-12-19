@@ -570,7 +570,7 @@ export default function BookingForm() {
                     <span className={estimatedPrice !== null ? "text-charcoal" : "text-brown-400/50"}>
                       {estimatedPrice !== null
                         ? `${estimatedPrice.toLocaleString("en-US")} ريال`
-                        : "٩٩ ريال للساعة الأولى، وكل ساعة إضافية ٥٠ ريال"}
+                        : chalet?.priceNote}
                     </span>
                   </div>
                 </div>
